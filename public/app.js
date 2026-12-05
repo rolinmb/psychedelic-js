@@ -53,7 +53,8 @@ function init() {
         }
     });
 
-    downloadBtn.addEventListener("click", () => {
+    downloadBtn.addEventListener("click", async() => {
+
         let filename = filenameInput.value.trim();
         const format = formatSelect.value;
 
@@ -61,29 +62,39 @@ function init() {
             filename = "canvas";
         }
 
-        const extension = format.split("/")[1];
+        let blob;
+        let extension;
 
-        canvas.toBlob((blob) => {
+        if (format === "image/bmp") {
 
-            if (!blob) {
-                console.error("Canvas conversion failed.");
-                return;
-            }
+            blob = encodeBMP(canvas);
+            extension = "bmp";
 
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
+        } else {
 
-            link.href = url;
-            link.download = `${filename}.${extension}`;
+            extension = format.split("/")[1];
 
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
+            blob = await new Promise(resolve => {
+                canvas.toBlob(resolve, format);
+            });
+        }
 
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (!blob) {
+            console.error("Image conversion failed.");
+            return;
+        }
 
-        }, format);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
 
+        link.href = url;
+        link.download = `${filename}.${extension}`;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
 }
 
@@ -444,7 +455,6 @@ function evalExprTreeNode(node, vars = {}) {
     }
 }
 
-
 // IEEE 754 remainder, corresponding to Go's math.Remainder.
 function ieeeRemainder(x, y) {
 
@@ -646,6 +656,69 @@ function compileExpression(node) {
             );
     }
 }
+
+function encodeBMP(canvas) {
+    const width = canvas.width;
+    const height = canvas.height;
+
+    const ctx = canvas.getContext("2d");
+    const imageData = ctx.getImageData(
+        0, 0, width, height
+    );
+
+    const pixels = imageData.data;
+
+    const bytesPerPixel = 3;
+    const rowSize = Math.floor(
+        (width * bytesPerPixel + 3) / 4
+    ) * 4;
+
+    const pixelDataSize = rowSize * height;
+    const fileSize = 54 + pixelDataSize;
+
+    const buffer = new ArrayBuffer(fileSize);
+    const view = new DataView(buffer);
+    const output = new Uint8Array(buffer);
+
+    // BMP file header
+    view.setUint8(0, 0x42);
+    view.setUint8(1, 0x4D);
+    view.setUint32(2, fileSize, true);
+    view.setUint32(10, 54, true);
+
+    // DIB header
+    view.setUint32(14, 40, true);
+    view.setInt32(18, width, true);
+    view.setInt32(22, height, true);
+    view.setUint16(26, 1, true);
+    view.setUint16(28, 24, true);
+    view.setUint32(34, pixelDataSize, true);
+
+    // Pixel data (BMP stores rows bottom-up)
+    let offset = 54;
+
+    for (let y = height - 1; y >= 0; y--) {
+
+        for (let x = 0; x < width; x++) {
+
+            const source = (y * width + x) * 4;
+
+            output[offset++] = pixels[source + 2]; // B
+            output[offset++] = pixels[source + 1]; // G
+            output[offset++] = pixels[source]; // R
+        }
+
+        // Row padding
+        while ((offset - 54) % rowSize !== 0) {
+            output[offset++] = 0;
+        }
+    }
+
+    return new Blob([buffer], {
+        type: "image/bmp"
+    });
+}
+
 
 function generateImage(canvas, ctx) {
 
